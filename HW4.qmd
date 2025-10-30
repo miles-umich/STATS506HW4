@@ -23,25 +23,64 @@ Note that there are two types of votes cast - a Candidate vote, and a Party vote
 install.packages("nzelect")
 library(nzelect)
 
-# data
+# view data
 data <- nzge
+head(data)
 
 library(tidyr)
 library(dplyr)
 
-
-
+# get vote count per year/type
+table1 <- data %>%
+  group_by(election_year, voting_type) %>%
+  summarize(total_votes = sum(votes)) %>%
+  # sort by vote count
+  arrange(total_votes)
+  
+print(table1)
 ```
 
 **b. Focus only on the 2014 election. Report the proportion of votes for each party in the Candidate election. Again, produce a nice table and sort it by percent of vote.**
 
 ```{r}
 
+# 2014 election only
+table2 <- data %>%
+  filter(election_year == 2014, voting_type == "Candidate") %>%
+  # group by party
+  group_by(party) %>%
+  summarize(votes_party = sum(votes, na.rm = TRUE)) %>%
+  # now proportion of votes
+  mutate(total_votes = sum(votes_party),
+         percent_vote = (votes_party / total_votes) * 100) %>%
+  # order by percent vote
+  arrange(-percent_vote) %>%
+  # show party and percent of vote
+  select(party, percent_vote)
+
+  
+# print
+print(table2)
+
 ```
 
 **c. Produce a nice table indicating, for each year, which party won the Candidate vote and which party won the Party vote.**
 
 ```{r}
+
+# which party won 
+table3 <- data %>%
+  # group by year, type, and party
+  group_by(election_year, voting_type, party) %>%
+  #calculate total votes
+  summarize(tot_votes = sum(votes)) %>%
+  #group by year and type
+  group_by(election_year, voting_type) %>%
+  # keep top
+  slice_max(order_by = tot_votes, n = 1) %>%
+  select(election_year, voting_type, party)
+  
+print(table3)
 
 ```
 
@@ -51,11 +90,41 @@ Use the tidyverse for this problem. In particular, use piping and dplyr as much 
 
 Use the “ATP Matches” data from 2019 available at https://raw.githubusercontent.com/JeffSackmann/tennis_atp/refs/heads/master/atp_matches_2019.csv. This data tracks all Tennis matches. This data does not have documentation, so you’ll have to explore the data yourself to figure out it’s structure. Use it to answer the following questions. Your answers should show both the output from R that allows you to answer it, as well as a written answer.
 
+```{r}
+tennis_matches <- read.csv("atp_matches_2019.csv")
+library(skimr)
+skim(tennis_matches)
+
+# found from my research with Loos et al. 2023
+library(readr)
+tennis_matches <- type_convert(tennis_matches)
+# it will change empty to NAs
+
+```
+
 **a. How many tournaments took place in 2019?**
 
 ```{r}
+skim(tennis_matches$tourney_date)
+# years range from 2018-2019
 
+# need to create a year column
+tennis_matches <- tennis_matches %>%
+  mutate(tourney_date = as.character(tourney_date)) %>%
+  mutate(year = substring(tourney_date,1,4))
+tennis_matches$year = as.numeric(tennis_matches$year)
+
+skim(tennis_matches$year)
+
+# now tournaments took place in 2019
+tourn_2019 <- tennis_matches %>%
+  filter(year == 2019) %>%
+  summarize(tot_tourneys <- n_distinct(tourney_id))
+
+print(tourn_2019)
 ```
+
+Based on my R code, there were 125 tourneys in 2019.
 
 **b. Did any player win more than one tournament? If so, how many players won more than one tournament, and how many tournaments did the most winning player(s) win?**
 
@@ -82,10 +151,7 @@ Note: This is, intentionally, a very open-ended question. There is no “right�
 
 Use the NYTimes Covid data (https://raw.githubusercontent.com/nytimes/covid-19-data/refs/heads/master/rolling-averages/us-states.csv). This lists daily Covid new cases. For each of the following, produce a publication-ready plot which addresses the question. Use your plot to support an argument for your question.
 
-You will be graded on:
-i. Is the type of graph & choice of variables appropriate to answer the question?
-ii. Is the graph clear and easy to interpret?
-iii. Is the graph publication ready?
+You will be graded on: i. Is the type of graph & choice of variables appropriate to answer the question? ii. Is the graph clear and easy to interpret? iii. Is the graph publication ready?
 
 **a. How many major and minor spikes in cases were there?**
 
@@ -104,26 +170,3 @@ iii. Is the graph publication ready?
 ```{r}
 
 ```
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
