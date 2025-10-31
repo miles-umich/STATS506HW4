@@ -20,7 +20,8 @@ Note that there are two types of votes cast - a Candidate vote, and a Party vote
 **a. Generate a table (which can just be a nicely printed tibble) of vote count (regardless of party) per year/type. Make sure to sort it by vote count.**
 
 ```{r}
-install.packages("nzelect")
+# chat GPT helped me figure out why quarto wouldnt accept just install.packages
+install.packages("nzelect", repos = "https://cloud.r-project.org/")
 library(nzelect)
 
 # view data
@@ -226,17 +227,273 @@ You will be graded on: i. Is the type of graph & choice of variables appropriate
 **a. How many major and minor spikes in cases were there?**
 
 ```{r}
+# find out averages to understand spikes
+skim(daily_covid_data$cases)
+skim(daily_covid_data$cases_avg)
 
+# create data that groups all dates together so I can find the averages for daily covid 
+# aggregate across all states by date
+us_cases <- daily_covid_data %>%
+  group_by(date) %>%
+  summarize(total_avg_cases = sum(cases_avg, na.rm = TRUE), 
+            total_cases = sum(cases),
+            .groups = "drop")
+
+# find the 75% and 95% (minor and major) for daily covid cases accross all us
+# compute quantiles for defining spikes
+q <- quantile(us_cases$total_avg_cases, probs = c(0.75, 0.95), na.rm = TRUE)
+
+# mark any cases as spikes below 25 percentile and above 75 percentile
+us_cases <- us_cases %>%
+  mutate(
+    spike_type = case_when(
+      total_avg_cases > q[2] ~ "Major Spike",
+      total_avg_cases > q[1] ~ "Minor Spike",
+      TRUE ~ NA
+    )
+  )
+
+# plot the daily average of all covid cases, overlay the spikes as red for major spikes
+# and blue for minor spikes 
+library(ggplot2)
+# plot
+ggplot(us_cases, aes(x = date, y = total_avg_cases)) +
+  geom_line(color = "grey70", linewidth = 1) +
+  geom_point(
+    data = filter(us_cases, spike_type != "Normal"),
+    aes(color = spike_type),
+    size = 3, alpha = 0.8
+  ) +
+  scale_color_manual(
+    values = c("Major Spike" = "red", "Minor Spike" = "blue"),
+    name = "Spike Type",
+    labels = c(
+      "Major Spike 
+      (> 90th percentile)",
+      "Minor Spike 
+      (75th–90th percentile)"
+    )
+  ) +
+  labs(
+    title = "Major and Minor Spikes in COVID-19 Cases (U.S.)",
+    x = "Year",
+    y = "Average Daily Cases (US total)"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "right",
+    legend.title = element_text(face = "bold", size = 10),
+    legend.text = element_text(size = 8),
+    plot.title = element_text(face = "bold", size = 16)
+  )
 ```
 
 **b. For the states with the highest and lowest overall rates per population, what differences do you see in their trajectories over time?**
 
 ```{r}
+# compute each state's overall average case rate per 100k
+state_summary <- daily_covid_data %>%
+  group_by(state) %>%
+  summarize(
+    avg_rate_per_100k = mean(cases_avg_per_100k, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# identify states with highest and lowest average rates
+top_states <- state_summary %>% 
+  slice_max(avg_rate_per_100k, n = 5) %>% 
+  select(state)
+bottom_states <- state_summary %>% 
+  slice_min(avg_rate_per_100k, n = 5) %>% 
+  select(state)
+
+top_states
+bottom_states
+
+
+# filter to only states of interest
+top_data <- daily_covid_data %>%
+  filter(state %in% top_states$state)
+bottom_data <- daily_covid_data %>%
+  filter(state %in% bottom_states$state) 
+
+# plot top 5
+p_top <- ggplot(top_data, aes(x = date, y = cases_avg_per_100k, color = state)) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = "Top 5 States by Average Cases per 100k",
+    x = "",
+    y = "Cases per 100k",
+    color = "State"
+  ) +
+  scale_color_viridis_d(option = "turbo") +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "right",
+        plot.title = element_text(face = "bold", size = 16))
+
+# plot bottom 5
+p_bottom <- ggplot(bottom_data, aes(x = date, y = cases_avg_per_100k, color = state)) +
+  geom_line(linewidth = 1) +
+  labs(
+    title = "Bottom 5 States by Average Cases per 100k",
+    x = "Date",
+    y = "Cases per 100k",
+    color = "State"
+  ) +
+  scale_color_viridis_d(option = "turbo") +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "right",
+        plot.title = element_text(face = "bold", size = 16))
+
+# stack them vertically
+# used patchwork in another class
+library(patchwork)
+p_top / p_bottom
+
+
+# now I also want to plot just end trajectories
+# take the last non-zero number from each of the states 
+# plot from that date to end of data 
+# then color red based on top 5 states
+# blue for bottom 5 rate states
+
+# Combine top and bottom datasets
+tops_and_bottoms <- bind_rows(top_data, bottom_data)
+
+# Assign colors for plotting
+tops_and_bottoms <- tops_and_bottoms %>%
+  mutate(plot_color = case_when(
+    state %in% top_states$state ~ "Top",
+    state %in% bottom_states$state ~ "Bottom"
+  ))
+
+# Find the last non-zero date per state
+# upped the number because it wasn't showing enough data
+last_nonzero <- tops_and_bottoms %>%
+  group_by(state) %>%
+  filter(cases_avg_per_100k < 6) %>%
+  summarize(latest_date = max(date, na.rm = TRUE)) %>%
+  pull(latest_date)
+
+# Get the oldest of those dates across all states
+overall_latest_date <- min(last_nonzero)
+# honestly replacing this date based on the plot
+overall_latest_date <- as.Date("2022-07-01")
+
+# Filter data to only include dates >= that overall latest date
+end_traj <- tops_and_bottoms %>%
+  filter(date >= overall_latest_date)
+
+# Plot
+ggplot(end_traj, aes(x = date, y = cases_avg_per_100k, group = state, color = plot_color)) +
+  geom_line(linewidth = 0.2) +
+  scale_color_manual(
+    values = c("Top" = "red", "Bottom" = "blue"),
+    labels = c("Top 5 States", "Bottom 5 States"),
+    name = "Group"
+  ) +
+  labs(
+    title = "End Trajectories of COVID-19 Cases",
+    subtitle = "For States with the Highest and Lowest Rates",
+    x = "Month (2022-2023)",
+    y = "Average Daily Cases per 100,000"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    legend.position = "top",
+    legend.title = element_text(face = "bold"),
+    plot.title = element_text(face = "bold", size = 16)
+  )
 
 ```
+With this graph, the long term trajectories are more or less the same, going towards zero, however you can see the bottom 5 states with the lowest rates per population have more variety/deviation and spikes than the top 5 states.
 
 **c. Identify, to the best of your ability without a formal test, the first five states to experience Covid in a substantial way.**
 
 ```{r}
+# a substantial way is definitely cases per population or case_avg_per_100k
+
+# so whats the average case_avg_per_100k of all the data?
+mean(daily_covid_data$cases_avg_per_100k)
+# 27 which is 27 cases per 100k
+max(daily_covid_data$cases_avg_per_100k)
+# max is 527
+
+# I think that most likely 27 / 100K is a substantial amount of covid
+
+# Find the first date each state exceeds the threshold
+first_cases <- daily_covid_data %>%
+  filter(cases_avg_per_100k > 27) %>%
+  group_by(state) %>%
+  summarize(first_substantial_date = min(date, na.rm = TRUE), .groups = "drop") %>%
+  arrange(first_substantial_date)
+
+last_date <- first_cases$first_substantial_date[5]
+
+# Select the first five states
+first_five_state_names <- first_cases %>%
+  slice_head(n = 5) %>%
+  pull(state)
+
+first_five_states <- daily_covid_data %>%
+  filter(state %in% first_five_state_names) %>%
+  arrange(state, date) %>%
+  select(state, date, cases_avg_per_100k, cases) %>%
+  left_join(first_cases, by = "state") %>%
+  filter(date <= last_date + 10) #only keep the beginning data
+
+
+#first_five_states
+
+# now plot them 
+# find the date where they had their first peak
+# thats the first time where the cases_avg_per_100k the day of is more than the next day # Find the first peak per state
+first_peaks <- first_five_states %>%
+  group_by(state) %>%
+  mutate(next_day_cases = lead(cases_avg_per_100k)) %>%
+  filter(cases_avg_per_100k > next_day_cases) %>%   # peak condition
+  slice_head(n = 1) %>%                             # first peak
+  ungroup() %>%
+  select(state, peak_date = date, peak_rate = cases_avg_per_100k, cases = cases)
+
+#first_peaks
+
+# Plot trajectories with first peaks marked
+ggplot(first_five_states, aes(x = date, y = cases, color = state)) +
+  geom_line(linewidth = 1) +
+  geom_point(data = first_peaks, aes(x = peak_date, y = peak_rate), size = 3, shape = 21, fill = "yellow") +
+  labs(
+    title = "Early COVID-19 Trajectories for First Five States",
+    subtitle = "First peak for state marked by yellow point.
+    First peak defined as a rate of 27 cases / 100K population",
+    x = "Date (2020)",
+    y = "Total Number of Cases",
+    color = "State"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16),
+    legend.position = "right",
+    legend.title = element_text(face = "bold")
+  )
+
+# Plot trajectories with first peaks marked
+ggplot(first_five_states, aes(x = date, y = cases_avg_per_100k, color = state)) +
+  geom_line(linewidth = 1) +
+  geom_point(data = first_peaks, aes(x = peak_date, y = peak_rate), size = 3, shape = 21, fill = "yellow") +
+  labs(
+    title = "Early COVID-19 Trajectories for First Five States",
+    subtitle = "First peak for state marked by yellow point.
+    First peak defined as a rate of 27 cases / 100K population",
+    x = "Date (2020)",
+    y = "Average Number of Cases per 100K",
+    color = "State"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold", size = 16),
+    legend.position = "right",
+    legend.title = element_text(face = "bold")
+  )
 
 ```
